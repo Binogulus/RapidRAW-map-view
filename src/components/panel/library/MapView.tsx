@@ -55,6 +55,8 @@ import {
   CheckCircle2,
   GripVertical,
   Undo2,
+  Plus,
+  Minus,
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import { useTranslation } from 'react-i18next';
@@ -565,6 +567,114 @@ function getBestThumbnail(path: string): string | undefined {
   return proc.mediumThumbnails[path] || proc.thumbnails[path] || undefined;
 }
 
+function createPhotoDragAvatar(
+  photoPath: string,
+  count: number,
+  isThumbnailMode: boolean,
+  left: number,
+  top: number,
+): HTMLDivElement {
+  const pinWidth = isThumbnailMode ? 96 : 28;
+  const pinHeight = isThumbnailMode ? 106 : 36;
+
+  const avatarEl = document.createElement('div');
+  avatarEl.className = 'photo-drag-avatar';
+  avatarEl.style.cssText = `
+    position: fixed;
+    left: ${left}px;
+    top: ${top}px;
+    width: ${pinWidth}px;
+    height: ${pinHeight}px;
+    pointer-events: none;
+    z-index: 9999999;
+    filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.7));
+  `;
+
+  const activeThumb = getBestThumbnail(photoPath);
+  const countBadge =
+    count > 1
+      ? `
+    <div style="
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      background: #0284c7;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 800;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      padding: 2px 6px;
+      border-radius: 9999px;
+      border: 1.5px solid #38bdf8;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      z-index: 10;
+      pointer-events: none;
+      user-select: none;
+    ">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+        <polyline points="2 17 12 22 22 17"/>
+        <polyline points="2 12 12 17 22 12"/>
+      </svg>
+      <span>${count}</span>
+    </div>
+    `
+      : '';
+
+  if (isThumbnailMode) {
+    avatarEl.innerHTML = `
+      <div style="
+        width: 96px;
+        height: 96px;
+        border-radius: 12px;
+        border: 3px solid #38bdf8;
+        overflow: hidden;
+        background-color: #0b0f19;
+        box-shadow: 0 0 20px rgba(56, 189, 248, 0.7);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+      ">
+        ${
+          activeThumb
+            ? `<img src="${activeThumb}" style="width: 100%; height: 100%; object-fit: cover; display: block;" draggable="false" />`
+            : `<div style="color: #38bdf8; font-size: 11px; font-weight: 600;">${
+                count > 1 ? `Moving ${count}...` : 'Moving...'
+              }</div>`
+        }
+        ${countBadge}
+      </div>
+      <div style="
+        width: 0;
+        height: 0;
+        border-left: 9px solid transparent;
+        border-right: 9px solid transparent;
+        border-top: 10px solid #38bdf8;
+        margin-left: auto;
+        margin-right: auto;
+        margin-top: -1px;
+      "></div>
+    `;
+  } else {
+    avatarEl.innerHTML = `
+      <div style="position: relative; filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.9)); width: 28px; height: 36px; display: inline-block;">
+        <svg width="28" height="36" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M14 0C6.268 0 0 6.268 0 14C0 24.5 14 36 14 36C14 36 28 24.5 28 14C28 6.268 21.732 0 14 0Z" fill="#38bdf8"/>
+          <circle cx="14" cy="14" r="11" fill="#0f172a"/>
+          <circle cx="14" cy="14" r="5" fill="#38bdf8"/>
+        </svg>
+        ${countBadge}
+      </div>
+    `;
+  }
+
+  return avatarEl;
+}
+
 interface PhotoClusterLayerProps {
   photos: MapPhotoItem[];
   selectedPath: string | null;
@@ -575,6 +685,9 @@ interface PhotoClusterLayerProps {
   onContextMenuPhoto: (event: MouseEvent, path: string) => void;
   onRevertGps?: (path: string) => void;
   onMovePhoto?: (paths: string[] | string, lat: number, lon: number) => void;
+  onUnlocatePhoto?: (paths: string[]) => void;
+  unlocatedDockRef?: React.RefObject<HTMLDivElement | null>;
+  onDraggingOverUnlocatedDockChange?: (isOver: boolean) => void;
   onMapContextMenu?: (lat: number, lon: number, screenX: number, screenY: number) => void;
   showThumbnailCards: boolean;
   onRequestThumbnails?: (paths: string[]) => void;
@@ -593,6 +706,9 @@ const PhotoClusterLayer: React.FC<PhotoClusterLayerProps> = ({
   onContextMenuPhoto,
   onRevertGps,
   onMovePhoto,
+  onUnlocatePhoto,
+  unlocatedDockRef,
+  onDraggingOverUnlocatedDockChange,
   onMapContextMenu,
   showThumbnailCards,
   onRequestThumbnails,
@@ -699,6 +815,16 @@ const PhotoClusterLayer: React.FC<PhotoClusterLayerProps> = ({
   useEffect(() => {
     onMovePhotoRef.current = onMovePhoto;
   }, [onMovePhoto]);
+
+  const onUnlocatePhotoRef = useRef(onUnlocatePhoto);
+  useEffect(() => {
+    onUnlocatePhotoRef.current = onUnlocatePhoto;
+  }, [onUnlocatePhoto]);
+
+  const onDraggingOverUnlocatedDockChangeRef = useRef(onDraggingOverUnlocatedDockChange);
+  useEffect(() => {
+    onDraggingOverUnlocatedDockChangeRef.current = onDraggingOverUnlocatedDockChange;
+  }, [onDraggingOverUnlocatedDockChange]);
 
   const onStartRepositionRef = useRef(onStartReposition);
   useEffect(() => {
@@ -911,15 +1037,27 @@ const PhotoClusterLayer: React.FC<PhotoClusterLayerProps> = ({
       const grabOffsetY = e.clientY - cardRect.top;
 
       const isThumbnailMode = showThumbnailCardsRef.current;
-      const pinWidth = isThumbnailMode ? 96 : 28;
-      const pinHeight = isThumbnailMode ? 106 : 36;
       const anchorX = isThumbnailMode ? 48 : 14;
       const anchorY = isThumbnailMode ? 106 : 36;
 
       const startX = e.clientX;
       const startY = e.clientY;
       let isDragging = false;
+      let isOverUnlocatedDock = false;
       let avatarEl: HTMLDivElement | null = null;
+
+      const isPointOverUnlocatedDock = (clientX: number, clientY: number): boolean => {
+        const dockEl = unlocatedDockRef?.current;
+        if (!dockEl) return false;
+        const dockRect = dockEl.getBoundingClientRect();
+        if (dockRect.width <= 0 || dockRect.height <= 0) return false;
+        return (
+          clientX >= dockRect.left &&
+          clientX <= dockRect.right &&
+          clientY >= dockRect.top &&
+          clientY <= dockRect.bottom
+        );
+      };
 
       const onMouseMove = (moveEv: MouseEvent) => {
         const dx = moveEv.clientX - startX;
@@ -928,105 +1066,24 @@ const PhotoClusterLayer: React.FC<PhotoClusterLayerProps> = ({
           isDragging = true;
           pinEl.style.opacity = '0.4';
 
-          avatarEl = document.createElement('div');
-          avatarEl.className = 'photo-drag-avatar';
-          avatarEl.style.cssText = `
-            position: fixed;
-            left: ${moveEv.clientX - grabOffsetX}px;
-            top: ${moveEv.clientY - grabOffsetY}px;
-            width: ${pinWidth}px;
-            height: ${pinHeight}px;
-            pointer-events: none;
-            z-index: 9999999;
-            filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.7));
-          `;
-
-          const activeThumb = getBestThumbnail(photoToDrag);
-          const countBadge =
-            pathsToMove.length > 1
-              ? `
-            <div style="
-              position: absolute;
-              top: 4px;
-              right: 4px;
-              background: #0284c7;
-              color: #ffffff;
-              font-size: 11px;
-              font-weight: 800;
-              font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-              padding: 2px 6px;
-              border-radius: 9999px;
-              border: 1.5px solid #38bdf8;
-              box-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
-              display: flex;
-              align-items: center;
-              gap: 3px;
-              z-index: 10;
-              pointer-events: none;
-              user-select: none;
-            ">
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="12 2 2 7 12 12 22 7 12 2"/>
-                <polyline points="2 17 12 22 22 17"/>
-                <polyline points="2 12 12 17 22 12"/>
-              </svg>
-              <span>${pathsToMove.length}</span>
-            </div>
-            `
-              : '';
-
-          if (isThumbnailMode) {
-            avatarEl.innerHTML = `
-              <div style="
-                width: 96px;
-                height: 96px;
-                border-radius: 12px;
-                border: 3px solid #38bdf8;
-                overflow: hidden;
-                background-color: #0b0f19;
-                box-shadow: 0 0 20px rgba(56, 189, 248, 0.7);
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                position: relative;
-              ">
-                ${
-                  activeThumb
-                    ? `<img src="${activeThumb}" style="width: 100%; height: 100%; object-fit: cover; display: block;" draggable="false" />`
-                    : `<div style="color: #38bdf8; font-size: 11px; font-weight: 600;">${
-                        pathsToMove.length > 1 ? `Moving ${pathsToMove.length}...` : 'Moving...'
-                      }</div>`
-                }
-                ${countBadge}
-              </div>
-              <div style="
-                width: 0;
-                height: 0;
-                border-left: 9px solid transparent;
-                border-right: 9px solid transparent;
-                border-top: 10px solid #38bdf8;
-                margin-left: auto;
-                margin-right: auto;
-                margin-top: -1px;
-              "></div>
-            `;
-          } else {
-            avatarEl.innerHTML = `
-              <div style="filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.9)); width: 28px; height: 36px; display: inline-block;">
-                <svg width="28" height="36" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M14 0C6.268 0 0 6.268 0 14C0 24.5 14 36 14 36C14 36 28 24.5 28 14C28 6.268 21.732 0 14 0Z" fill="#38bdf8"/>
-                  <circle cx="14" cy="14" r="11" fill="#0f172a"/>
-                  <circle cx="14" cy="14" r="5" fill="#38bdf8"/>
-                </svg>
-              </div>
-            `;
-          }
+          avatarEl = createPhotoDragAvatar(
+            photoToDrag,
+            pathsToMove.length,
+            isThumbnailMode,
+            moveEv.clientX - grabOffsetX,
+            moveEv.clientY - grabOffsetY,
+          );
           document.body.appendChild(avatarEl);
         }
 
         if (isDragging && avatarEl) {
           avatarEl.style.left = `${moveEv.clientX - grabOffsetX}px`;
           avatarEl.style.top = `${moveEv.clientY - grabOffsetY}px`;
+          const overDock = isPointOverUnlocatedDock(moveEv.clientX, moveEv.clientY);
+          if (overDock !== isOverUnlocatedDock) {
+            isOverUnlocatedDock = overDock;
+            onDraggingOverUnlocatedDockChangeRef.current?.(overDock);
+          }
         }
       };
 
@@ -1036,6 +1093,11 @@ const PhotoClusterLayer: React.FC<PhotoClusterLayerProps> = ({
 
         map.dragging.enable();
         pinEl.style.opacity = '1';
+
+        if (isOverUnlocatedDock) {
+          isOverUnlocatedDock = false;
+          onDraggingOverUnlocatedDockChangeRef.current?.(false);
+        }
 
         if (avatarEl && avatarEl.parentNode) {
           avatarEl.parentNode.removeChild(avatarEl);
@@ -1047,13 +1109,30 @@ const PhotoClusterLayer: React.FC<PhotoClusterLayerProps> = ({
           upEv.stopPropagation();
           ignoreNextClusterClickRef.current = true;
 
+          if (isPointOverUnlocatedDock(upEv.clientX, upEv.clientY)) {
+            if (onUnlocatePhotoRef.current) {
+              onUnlocatePhotoRef.current(pathsToMove);
+            }
+            return;
+          }
+
+          const mapContainer = map.getContainer();
+          const rect = mapContainer.getBoundingClientRect();
+          const isInsideMap =
+            upEv.clientX >= rect.left &&
+            upEv.clientX <= rect.right &&
+            upEv.clientY >= rect.top &&
+            upEv.clientY <= rect.bottom;
+
+          if (!isInsideMap) {
+            return;
+          }
+
           const avatarLeft = upEv.clientX - grabOffsetX;
           const avatarTop = upEv.clientY - grabOffsetY;
           const triangleTipX = avatarLeft + anchorX;
           const triangleTipY = avatarTop + anchorY;
 
-          const mapContainer = map.getContainer();
-          const rect = mapContainer.getBoundingClientRect();
           const pt = L.point(triangleTipX - rect.left, triangleTipY - rect.top);
           const dropLatLng = map.containerPointToLatLng(pt);
           const lat = dropLatLng.lat;
@@ -1604,8 +1683,7 @@ interface UnlocatedPhotoCardProps {
   onSelect: (e: React.MouseEvent) => void;
   onDoubleClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
-  onDragStart: (e: React.DragEvent) => void;
-  onDragEnd?: (e: React.DragEvent) => void;
+  onMouseDown: (e: React.MouseEvent) => void;
   onRequestThumb: (path: string) => void;
 }
 
@@ -1620,8 +1698,7 @@ const UnlocatedPhotoCard: React.FC<UnlocatedPhotoCardProps> = React.memo(
     onSelect,
     onDoubleClick,
     onContextMenu,
-    onDragStart,
-    onDragEnd,
+    onMouseDown,
     onRequestThumb,
   }) => {
     const thumbUrl = useProcessStore((s) => s.mediumThumbnails[photo.path] || s.thumbnails[photo.path]);
@@ -1648,9 +1725,7 @@ const UnlocatedPhotoCard: React.FC<UnlocatedPhotoCardProps> = React.memo(
 
     return (
       <div
-        draggable={true}
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
+        onMouseDown={onMouseDown}
         onClick={onSelect}
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
@@ -1745,8 +1820,7 @@ function UnlocatedDockRow(props: any) {
     handlePhotoSelect,
     onImageDoubleClick,
     onContextMenu,
-    handlePhotoDragStart,
-    handlePhotoDragEnd,
+    handlePhotoMouseDown,
     queueThumbnailRequest,
   } = props;
 
@@ -1771,8 +1845,7 @@ function UnlocatedDockRow(props: any) {
         onSelect={(e) => handlePhotoSelect(photo.path, e)}
         onDoubleClick={() => onImageDoubleClick?.(photo.path)}
         onContextMenu={(e) => onContextMenu?.(e, photo.path)}
-        onDragStart={(e) => handlePhotoDragStart(photo, e)}
-        onDragEnd={handlePhotoDragEnd}
+        onMouseDown={(e) => handlePhotoMouseDown(photo, e)}
         onRequestThumb={queueThumbnailRequest}
       />
     </div>
@@ -1781,6 +1854,8 @@ function UnlocatedDockRow(props: any) {
 
 interface MapControlsProps {
   onFitBounds: () => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
   tileStyle: MapStyle;
   onTileStyleChange: (style: MapStyle) => void;
   showThumbnailCards: boolean;
@@ -1794,6 +1869,8 @@ interface MapControlsProps {
 
 const MapControls: React.FC<MapControlsProps> = ({
   onFitBounds,
+  onZoomIn,
+  onZoomOut,
   tileStyle,
   onTileStyleChange,
   showThumbnailCards,
@@ -1851,6 +1928,22 @@ const MapControls: React.FC<MapControlsProps> = ({
         title={t('library.map.fitBounds', { defaultValue: 'Fit all photos in view' })}
       >
         <Maximize2 className="w-4 h-4" />
+      </button>
+
+      <button
+        onClick={onZoomIn}
+        className="w-9 h-9 rounded-lg bg-surface/90 hover:bg-surface border border-border-color/30 text-text-secondary hover:text-text-primary flex items-center justify-center shadow-lg backdrop-blur-sm transition active:scale-95"
+        title={t('library.map.zoomIn', { defaultValue: 'Zoom in' })}
+      >
+        <Plus className="w-4 h-4" />
+      </button>
+
+      <button
+        onClick={onZoomOut}
+        className="w-9 h-9 rounded-lg bg-surface/90 hover:bg-surface border border-border-color/30 text-text-secondary hover:text-text-primary flex items-center justify-center shadow-lg backdrop-blur-sm transition active:scale-95"
+        title={t('library.map.zoomOut', { defaultValue: 'Zoom out' })}
+      >
+        <Minus className="w-4 h-4" />
       </button>
 
       <button
@@ -1944,6 +2037,8 @@ export default function MapView(props: MapViewProps) {
   const [selectedDockPaths, setSelectedDockPaths] = useState<Set<string>>(new Set());
   const [repositioningPhotoPath, setRepositioningPhotoPath] = useState<string | null>(null);
   const [isDraggingOverMap, setIsDraggingOverMap] = useState<boolean>(false);
+  const [isDraggingOverUnlocatedDock, setIsDraggingOverUnlocatedDock] = useState<boolean>(false);
+  const unlocatedDockRef = useRef<HTMLDivElement | null>(null);
   const [mapContextMenu, setMapContextMenu] = useState<{
     x: number;
     y: number;
@@ -2038,13 +2133,15 @@ export default function MapView(props: MapViewProps) {
     return () => clearTimeout(timer);
   }, [isDockOpen, dockWidth]);
 
+  const resizeStartXRef = useRef<number>(0);
+  const resizeStartWidthRef = useRef<number>(dockWidth);
+
   const resize = useCallback((mouseMoveEvent: MouseEvent) => {
     if (!isResizing.current) return;
-    const newWidth = window.innerWidth - mouseMoveEvent.clientX;
-    if (newWidth >= 160 && newWidth <= 550) {
-      dockWidthRef.current = newWidth;
-      setDockWidth(newWidth);
-    }
+    const deltaX = resizeStartXRef.current - mouseMoveEvent.clientX;
+    const newWidth = Math.max(160, Math.min(550, resizeStartWidthRef.current + deltaX));
+    dockWidthRef.current = newWidth;
+    setDockWidth(newWidth);
   }, []);
 
   const stopResizing = useCallback(() => {
@@ -2066,6 +2163,8 @@ export default function MapView(props: MapViewProps) {
   const startResizing = useCallback(
     (mouseDownEvent: React.MouseEvent) => {
       mouseDownEvent.preventDefault();
+      resizeStartXRef.current = mouseDownEvent.clientX;
+      resizeStartWidthRef.current = dockWidthRef.current;
       isResizing.current = true;
       setIsResizingState(true);
       document.body.style.cursor = 'col-resize';
@@ -2714,6 +2813,26 @@ export default function MapView(props: MapViewProps) {
   const isInternalDockSelectionRef = useRef(false);
   const dockSelectionAnchorRef = useRef<string | null>(null);
 
+  const handleUnlocatePhoto = useCallback(
+    async (draggedPaths: string[]) => {
+      if (draggedPaths.length === 0) return;
+      await applyGpsToPhotos(draggedPaths, null, null);
+      isInternalDockSelectionRef.current = true;
+      setSelectedDockPaths(new Set(draggedPaths));
+      dockSelectionAnchorRef.current = draggedPaths[0];
+      useLibraryStore.getState().setLibrary({
+        multiSelectedPaths: draggedPaths,
+        libraryActivePath: draggedPaths[0],
+        selectionAnchorPath: draggedPaths[0],
+      });
+      const photoObj = imageList.find((p) => p.path === draggedPaths[0]);
+      if (photoObj) {
+        useEditorStore.getState().setEditor({ selectedImage: photoObj as any });
+      }
+    },
+    [applyGpsToPhotos, imageList],
+  );
+
   const handleMapPhotoSelect = useCallback(
     (path: string, e?: MouseEvent | React.MouseEvent) => {
       setSelectedDockPaths(new Set());
@@ -2823,8 +2942,14 @@ export default function MapView(props: MapViewProps) {
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [isDockOpen, unlocatedPhotos, imageList, selectedDockPaths]);
 
+  const suppressNextDockClickRef = useRef(false);
+
   const handlePhotoSelect = useCallback(
     (path: string, e: React.MouseEvent) => {
+      if (suppressNextDockClickRef.current) {
+        suppressNextDockClickRef.current = false;
+        return;
+      }
       const isCtrl = e.ctrlKey || e.metaKey;
       const isShift = e.shiftKey;
 
@@ -2903,92 +3028,146 @@ export default function MapView(props: MapViewProps) {
     [effectiveSelectedPath, imageList, unlocatedPhotos, selectedDockPaths],
   );
 
-  const handlePhotoDragStart = useCallback(
-    (photo: ImageFile, e: React.DragEvent) => {
-      isInternalDockSelectionRef.current = true;
-      const pathsToDrag =
-        selectedDockPaths.has(photo.path) && selectedDockPaths.size > 1 ? Array.from(selectedDockPaths) : [photo.path];
+  const handlePhotoMouseDown = useCallback(
+    (photo: ImageFile, e: React.MouseEvent) => {
+      if (e.button !== 0) return;
 
-      if (!selectedDockPaths.has(photo.path)) {
-        setSelectedDockPaths(new Set(pathsToDrag));
-        dockSelectionAnchorRef.current = photo.path;
-      }
-      useLibraryStore.getState().setLibrary({
-        multiSelectedPaths: pathsToDrag,
-        libraryActivePath: photo.path,
-        selectionAnchorPath: photo.path,
-      });
-      useEditorStore.getState().setEditor({ selectedImage: photo as any });
+      const cardEl = e.currentTarget as HTMLElement;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const isThumbnailMode = showThumbnailCards;
+      const grabOffsetX = isThumbnailMode ? 48 : 14;
+      const grabOffsetY = isThumbnailMode ? 48 : 18;
+      const anchorX = isThumbnailMode ? 48 : 14;
+      const anchorY = isThumbnailMode ? 106 : 36;
 
-      e.dataTransfer.setData('application/json', JSON.stringify({ paths: pathsToDrag }));
-      e.dataTransfer.setData('text/plain', JSON.stringify({ paths: pathsToDrag }));
-      e.dataTransfer.effectAllowed = 'copyMove';
+      let isDragging = false;
+      let isOverMap = false;
+      let avatarEl: HTMLDivElement | null = null;
+      let pathsToDrag: string[] = [];
 
-      const ghost = document.createElement('div');
-      ghost.style.position = 'fixed';
-      ghost.style.left = '0';
-      ghost.style.top = '0';
-      ghost.style.zIndex = '-9999';
-      ghost.style.opacity = '0.01';
-      ghost.style.pointerEvents = 'none';
-      ghost.style.display = 'flex';
-      ghost.style.alignItems = 'center';
-      ghost.style.gap = '8px';
-      ghost.style.padding = '6px 12px 6px 6px';
-      ghost.style.background = '#0f172a';
-      ghost.style.color = '#ffffff';
-      ghost.style.borderRadius = '10px';
-      ghost.style.border = '1.5px solid #0284c7';
-      ghost.style.boxShadow = '0 10px 25px rgba(0,0,0,0.5)';
-
-      const procStore = useProcessStore.getState();
-      const thumb = procStore.mediumThumbnails[photo.path] || procStore.thumbnails[photo.path];
-      if (thumb) {
-        const img = document.createElement('img');
-        img.src = thumb;
-        img.style.width = '48px';
-        img.style.height = '48px';
-        img.style.objectFit = 'cover';
-        img.style.borderRadius = '6px';
-        img.style.border = '1px solid rgba(255,255,255,0.2)';
-        ghost.appendChild(img);
-      }
-
-      const textDiv = document.createElement('div');
-      textDiv.style.display = 'flex';
-      textDiv.style.flexDirection = 'column';
-      textDiv.style.maxWidth = '180px';
-
-      const titleSpan = document.createElement('span');
-      titleSpan.style.fontSize = '12px';
-      titleSpan.style.fontWeight = '600';
-      titleSpan.style.overflow = 'hidden';
-      titleSpan.style.textOverflow = 'ellipsis';
-      titleSpan.style.whiteSpace = 'nowrap';
-      titleSpan.innerText =
-        pathsToDrag.length > 1
-          ? `📍 ${pathsToDrag.length} ${t('library.map.photosCount', { defaultValue: 'photos' })}`
-          : `📍 ${photo.path.split(/[\\/]/).pop()}`;
-      textDiv.appendChild(titleSpan);
-
-      ghost.appendChild(textDiv);
-      document.body.appendChild(ghost);
-
-      ghost.getBoundingClientRect();
-
-      e.dataTransfer.setDragImage(ghost, 28, 28);
-      setTimeout(() => {
-        if (document.body.contains(ghost)) {
-          document.body.removeChild(ghost);
+      const isPointInsideMap = (clientX: number, clientY: number): boolean => {
+        const dockEl = unlocatedDockRef.current;
+        if (dockEl) {
+          const dockRect = dockEl.getBoundingClientRect();
+          if (
+            dockRect.width > 0 &&
+            dockRect.height > 0 &&
+            clientX >= dockRect.left &&
+            clientX <= dockRect.right &&
+            clientY >= dockRect.top &&
+            clientY <= dockRect.bottom
+          ) {
+            return false;
+          }
         }
-      }, 0);
-    },
-    [selectedDockPaths, t, imageList],
-  );
+        const mapContainer = mapRef.current?.getContainer();
+        if (!mapContainer) return false;
+        const rect = mapContainer.getBoundingClientRect();
+        return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+      };
 
-  const handlePhotoDragEnd = useCallback(() => {
-    setIsDraggingOverMap(false);
-  }, []);
+      const onMouseMove = (moveEv: MouseEvent) => {
+        const dx = moveEv.clientX - startX;
+        const dy = moveEv.clientY - startY;
+
+        if (!isDragging && Math.hypot(dx, dy) > 4) {
+          isDragging = true;
+          cardEl.style.opacity = '0.4';
+
+          isInternalDockSelectionRef.current = true;
+          pathsToDrag =
+            selectedDockPaths.has(photo.path) && selectedDockPaths.size > 1
+              ? Array.from(selectedDockPaths)
+              : [photo.path];
+
+          if (!selectedDockPaths.has(photo.path)) {
+            setSelectedDockPaths(new Set(pathsToDrag));
+            dockSelectionAnchorRef.current = photo.path;
+          }
+          useLibraryStore.getState().setLibrary({
+            multiSelectedPaths: pathsToDrag,
+            libraryActivePath: photo.path,
+            selectionAnchorPath: photo.path,
+          });
+          useEditorStore.getState().setEditor({ selectedImage: photo as any });
+
+          avatarEl = createPhotoDragAvatar(
+            photo.path,
+            pathsToDrag.length,
+            isThumbnailMode,
+            moveEv.clientX - grabOffsetX,
+            moveEv.clientY - grabOffsetY,
+          );
+          document.body.appendChild(avatarEl);
+        }
+
+        if (isDragging && avatarEl) {
+          avatarEl.style.left = `${moveEv.clientX - grabOffsetX}px`;
+          avatarEl.style.top = `${moveEv.clientY - grabOffsetY}px`;
+
+          const overMap = isPointInsideMap(moveEv.clientX, moveEv.clientY);
+          if (overMap !== isOverMap) {
+            isOverMap = overMap;
+            setIsDraggingOverMap(overMap);
+          }
+        }
+      };
+
+      const onMouseUp = (upEv: MouseEvent) => {
+        window.removeEventListener('mousemove', onMouseMove, true);
+        window.removeEventListener('mouseup', onMouseUp, true);
+
+        cardEl.style.opacity = '';
+        if (isOverMap) {
+          isOverMap = false;
+          setIsDraggingOverMap(false);
+        }
+
+        if (avatarEl && avatarEl.parentNode) {
+          avatarEl.parentNode.removeChild(avatarEl);
+          avatarEl = null;
+        }
+
+        if (isDragging) {
+          upEv.preventDefault();
+          upEv.stopPropagation();
+          suppressNextDockClickRef.current = true;
+          setTimeout(() => {
+            suppressNextDockClickRef.current = false;
+          }, 0);
+
+          if (isPointInsideMap(upEv.clientX, upEv.clientY) && mapRef.current && pathsToDrag.length > 0) {
+            const container = mapRef.current.getContainer();
+            const rect = container.getBoundingClientRect();
+            const triangleTipX = upEv.clientX - grabOffsetX + anchorX;
+            const triangleTipY = upEv.clientY - grabOffsetY + anchorY;
+            const point = L.point(triangleTipX - rect.left, triangleTipY - rect.top);
+            const latLng = mapRef.current.containerPointToLatLng(point);
+
+            const lat = latLng.lat;
+            const lon = ((((latLng.lng + 180) % 360) + 360) % 360) - 180;
+
+            void applyGpsToPhotos(pathsToDrag, lat, lon);
+
+            useLibraryStore.getState().setLibrary({
+              multiSelectedPaths: pathsToDrag,
+              libraryActivePath: pathsToDrag[0],
+              selectionAnchorPath: pathsToDrag[0],
+            });
+            const photoObj = imageList.find((p) => p.path === pathsToDrag[0]);
+            if (photoObj) {
+              useEditorStore.getState().setEditor({ selectedImage: photoObj as any });
+            }
+          }
+        }
+      };
+
+      window.addEventListener('mousemove', onMouseMove, true);
+      window.addEventListener('mouseup', onMouseUp, true);
+    },
+    [selectedDockPaths, showThumbnailCards, applyGpsToPhotos, imageList],
+  );
 
   const activeLayer = MAP_LAYERS[tileStyle] || MAP_LAYERS.dark;
 
@@ -3004,6 +3183,14 @@ export default function MapView(props: MapViewProps) {
       console.error('Failed to fit bounds', e);
     }
   }, [geotaggedPhotos]);
+
+  const handleZoomIn = useCallback(() => {
+    mapRef.current?.zoomIn();
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    mapRef.current?.zoomOut();
+  }, []);
 
   const initialSelectedPhoto = useMemo(() => {
     if (!effectiveSelectedPath) return null;
@@ -3058,8 +3245,7 @@ export default function MapView(props: MapViewProps) {
       handlePhotoSelect,
       onImageDoubleClick,
       onContextMenu,
-      handlePhotoDragStart,
-      handlePhotoDragEnd,
+      handlePhotoMouseDown,
       queueThumbnailRequest,
     }),
     [
@@ -3071,8 +3257,7 @@ export default function MapView(props: MapViewProps) {
       handlePhotoSelect,
       onImageDoubleClick,
       onContextMenu,
-      handlePhotoDragStart,
-      handlePhotoDragEnd,
+      handlePhotoMouseDown,
       queueThumbnailRequest,
     ],
   );
@@ -3167,6 +3352,7 @@ export default function MapView(props: MapViewProps) {
           zoom={initialZoom}
           className="w-full h-full"
           ref={mapRef}
+          zoomControl={false}
           attributionControl={true}
         >
           <TileLayer
@@ -3187,6 +3373,9 @@ export default function MapView(props: MapViewProps) {
             onContextMenuPhoto={onContextMenu}
             onRevertGps={handleRevertGps}
             onMovePhoto={handleMovePhoto}
+            onUnlocatePhoto={handleUnlocatePhoto}
+            unlocatedDockRef={unlocatedDockRef}
+            onDraggingOverUnlocatedDockChange={setIsDraggingOverUnlocatedDock}
             onMapContextMenu={handleMapRightClick}
             showThumbnailCards={showThumbnailCards}
             onRequestThumbnails={onRequestThumbnails}
@@ -3198,6 +3387,8 @@ export default function MapView(props: MapViewProps) {
 
         <MapControls
           onFitBounds={handleFitBounds}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
           tileStyle={tileStyle}
           onTileStyleChange={handleTileStyleChange}
           showThumbnailCards={showThumbnailCards}
@@ -3211,6 +3402,7 @@ export default function MapView(props: MapViewProps) {
       </div>
 
       <div
+        ref={unlocatedDockRef}
         style={{ width: isDockOpen ? dockWidth : 0 }}
         onDragOver={(e) => {
           e.preventDefault();
@@ -3255,6 +3447,17 @@ export default function MapView(props: MapViewProps) {
       >
         {isDockOpen && (
           <>
+            {isDraggingOverUnlocatedDock && (
+              <div className="absolute inset-0 z-50 pointer-events-none border-2 border-amber-500 border-dashed bg-amber-500/10 flex items-center justify-center p-4">
+                <div className="bg-surface/95 border border-amber-500 text-text-primary px-3 py-2 rounded-xl shadow-2xl flex items-center gap-2 text-center animate-in fade-in zoom-in-95 duration-150">
+                  <MapPinOff className="w-4 h-4 text-amber-500 shrink-0 animate-bounce" />
+                  <span className="text-xs font-semibold">
+                    {t('library.map.dropToRemoveGps', { defaultValue: 'Drop here to remove GPS' })}
+                  </span>
+                </div>
+              </div>
+            )}
+
             <div
               onMouseDown={startResizing}
               className="absolute top-0 bottom-0 -left-1 w-2.5 cursor-col-resize hover:bg-accent/50 active:bg-accent transition-colors z-40"
